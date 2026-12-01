@@ -288,12 +288,12 @@ def _write_caption(
         client = Anthropic(api_key=anthropic_key)
         response = client.messages.create(
             model=shared_models.model("standard"),
-            max_tokens=400,
-            timeout=40.0,
+            max_tokens=400 + 4000,  # room for thinking (Claude 5.5 thinks by default)
+            timeout=120.0,
             messages=[{"role": "user", "content": prompt}],
         )
-        caption = response.content[0].text.strip()
-        log.info("Instagram caption written via Claude Sonnet")
+        caption = shared_models.response_text(response).strip()
+        log.info(f"Instagram caption written via {shared_models.model('standard')}")
     else:
         resp = oc.chat.completions.create(
             model=shared_models.model("openai"),
