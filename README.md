@@ -36,6 +36,7 @@ cp .env.example .env
 **Required:**
 - `OPENAI_API_KEY` — GPT-4o for story extraction, tweet writing, and LinkedIn posts (fallback)
 - `SENDER_EMAIL`, `SENDER_APP_PASSWORD`, `SENDER_SMTP_SERVER`, `SENDER_SMTP_PORT` — SMTP account for the briefing email
+- `SENDER_DISPLAY_NAME` — optional sender name shown in the inbox
 - `RECIPIENT_EMAIL` — who receives the daily briefing
 
 **Optional (step is skipped if absent):**

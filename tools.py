@@ -104,7 +104,7 @@ class SendEmailTool(BaseTool):
                 subject = data["subject"]
                 body_html = data["body_html"]
 
-            account = shared_smtp.SmtpAccount.from_env("SENDER")
+            account = shared_smtp.SmtpAccount.from_env("SENDER", display_name=os.environ.get("SENDER_DISPLAY_NAME"))
             recipients = [r.strip() for r in os.environ["RECIPIENT_EMAIL"].split(",") if r.strip()]
             shared_smtp.send(account, recipients, subject, html=body_html)
 

@@ -38,6 +38,7 @@ and sends a daily HTML briefing email via SMTP.
 Required (Alabama exits if missing):
 - `OPENAI_API_KEY` — GPT-4o for extraction, tweets, LinkedIn fallback
 - `SENDER_EMAIL`, `SENDER_APP_PASSWORD`, `SENDER_SMTP_SERVER`, `SENDER_SMTP_PORT`
+- `SENDER_DISPLAY_NAME` — optional sender name shown in the inbox
 - `RECIPIENT_EMAIL`
 
 Optional (relevant step is skipped if absent):
