@@ -158,7 +158,7 @@ def send_briefing_email(subject: str, body_html: str) -> str:
     import logging
     log = logging.getLogger(__name__)
     try:
-        account = shared_smtp.SmtpAccount.from_env("SENDER")
+        account = shared_smtp.SmtpAccount.from_env("SENDER", display_name=os.environ.get("SENDER_DISPLAY_NAME"))
         recipients = [r.strip() for r in os.environ["RECIPIENT_EMAIL"].split(",") if r.strip()]
         shared_smtp.send(account, recipients, subject, html=body_html)
 
