@@ -10,6 +10,7 @@ import logging
 import shutil
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
+from story_language import language_rule
 from tweet_writer import mark_owned, write_tweets
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
@@ -300,6 +301,7 @@ if emails:
     _addendum = os.environ.get("GRADE_CRITERIA_ADDENDUM", "").strip()
     if _addendum:
         _grade_criteria += "\n\nINSTANCE-SPECIFIC ADJUSTMENTS:\n" + _addendum
+    _grade_criteria += language_rule(os.environ.get("STORY_LANGUAGE", ""))
     _cats = get_categories()
     _subcats = get_subcategories()
     _codes = ",".join(get_all_codes())
