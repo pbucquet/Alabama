@@ -1,7 +1,6 @@
 """
 run_crew.py — Entry point for daily newsletter briefing crew.
-Pre-processes all emails via direct GPT-4o API call,
-then uses crew only for email composition and tweets.
+Grades stories and writes tweets with GPT-4o or Claude, then renders the email in Python.
 """
 
 import os
@@ -11,7 +10,7 @@ import logging
 import shutil
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
-from shared import models as shared_models
+from tweet_writer import mark_owned, write_tweets
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
@@ -245,8 +244,8 @@ try:
 except Exception as e:
     log.warning(f"Web source fetch failed (non-fatal): {e}", exc_info=True)
 
-# ─── Step 3: Extract stories via GPT-4o ──────────────────────────────────────
-# GPT-4o returns ALL relevant stories (any grade).
+# ─── Step 3: Extract and grade stories ───────────────────────────────────────
+# The model returns ALL relevant stories (any grade).
 # Grade filtering happens in Python so we can count accurately.
 
 all_extracted_stories = []
@@ -260,11 +259,11 @@ if emails:
 
     oc = openai.OpenAI(api_key=os.environ["OPENAI_API_KEY"])
 
-    # EXTRACTION_MODEL=haiku uses Claude Haiku 4.5; default is GPT-4o (preserves prior behaviour)
+    # EXTRACTION_MODEL: "sonnet" or "haiku" for Claude; default is GPT-4o
     _extraction_model = os.environ.get("EXTRACTION_MODEL", "").strip().lower()
     _ac_extract = (
         _anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-        if _extraction_model == "haiku" and os.environ.get("ANTHROPIC_API_KEY")
+        if _extraction_model in ("haiku", "sonnet") and os.environ.get("ANTHROPIC_API_KEY")
         else None
     )
 
@@ -315,7 +314,9 @@ if emails:
         openai_client=oc,
         anthropic_client=_ac_extract,
         use_haiku=bool(_ac_extract),
+        claude_role="standard" if _extraction_model == "sonnet" else "fast",
     )
+    mark_owned(all_extracted_stories, emails)
 
     # Hard dedup: remove any story whose source URL was already seen (GPT-4o hint is unreliable)
     _seen_sources = set(existing_sources)
@@ -370,90 +371,17 @@ def push_tweet_to_buffer(tweet_text: str) -> bool:
     return ok
 
 
-def write_tweets(stories: list, oc, owned_source_labels: set | None = None) -> list:
-    """Ask GPT-4o to write 2 tweets for the top 2 stories. Returns list of tweet strings."""
-    if not stories:
-        return []
-    top2 = sorted(stories, key=lambda s: int(s.get("grade", 0)), reverse=True)[:2]
-    results = []
-    for story in top2:
-        url = story.get("source", "")
-        # Twitter wraps every URL to exactly 23 chars via t.co, regardless of actual length
-        TCO_LEN = 23
-        url_budget = (TCO_LEN + 1) if url else 0  # +1 for the space before URL
-        max_text_len = 140 - url_budget if url else 140
-        is_owned = (
-            story.get("is_owned_source")
-            or (owned_source_labels and story.get("from_newsletter", "") in owned_source_labels)
-        )
-        if is_owned:
-            voice_rule = "- This is the author's OWN content. Write in first person ('I', 'my'). Tone: personal and inviting, promoting the author's work.\n"
-        else:
-            voice_rule = "- Factual and punchy. Third person. No hashtags. No emojis.\n"
-        prompt = (
-            f"Write a single tweet for this story. Rules:\n"
-            f"{voice_rule}"
-            f"- End with the source URL: {url}\n"
-            f"- Twitter shortens every URL to 23 characters automatically. So your tweet text "
-            f"(before the URL) must be {max_text_len} characters or fewer, and the full tweet "
-            f"(text + space + URL) must be 140 characters or fewer as Twitter counts it.\n"
-            f"- Write {max_text_len} chars of text maximum, then a space, then the URL. Nothing else.\n"
-            "- Return ONLY the final tweet text (including the URL), nothing else.\n\n"
-            f"Story summary: {story.get('summary', '')}"
-        )
-        tweet = None
-        for attempt in range(5):
-            try:
-                resp = oc.chat.completions.create(
-                    model=shared_models.model("openai"),
-                    max_tokens=100,
-                    messages=[{"role": "user", "content": prompt}],
-                )
-                candidate = resp.choices[0].message.content.strip().strip('"')
-                # Measure Twitter length: URLs count as 23 chars regardless of actual length
-                twitter_len = len(candidate)
-                if url and url in candidate:
-                    twitter_len = twitter_len - len(url) + TCO_LEN
-                if twitter_len <= 140:
-                    tweet = candidate
-                    log.info(f"Tweet written ({twitter_len} Twitter chars, {len(tweet)} raw): {tweet}")
-                    break
-                else:
-                    log.warning(f"Tweet too long ({twitter_len} Twitter chars), retrying... (attempt {attempt+1}/5)")
-                    text_part = candidate.replace(url, "").strip()
-                    log.warning(f"Text part is {len(text_part)} chars, max is {max_text_len}")
-                    prompt += (
-                        f"\n\nAttempt {attempt+1}: text before URL was {len(text_part)} chars "
-                        f"but must be {max_text_len} or fewer. Cut ruthlessly."
-                    )
-            except Exception as e:
-                log.error(f"Tweet generation failed (attempt {attempt+1}): {e}")
-        if tweet is None:
-            # All retries exhausted — build a clean fallback without a broken URL
-            fallback = candidate if "candidate" in dir() else ""
-            if fallback:
-                if url and url in fallback:
-                    # Keep text-only part (before the URL), truncate that, then re-append the URL
-                    text_only = fallback.replace(url, "").strip()
-                    max_text = 140 - (TCO_LEN + 1)  # 116 chars
-                    if len(text_only) > max_text:
-                        text_only = text_only[:max_text - 1] + "…"
-                    tweet = f"{text_only} {url}"
-                else:
-                    tweet = fallback[:137] + "…"
-                log.warning(f"All retries failed — using clean fallback ({len(tweet)} raw chars): {tweet}")
-            else:
-                log.error("Tweet generation produced no output — skipping this story.")
-                continue
-        results.append(tweet)
-    return results
-
-
 log.info("=== Step 4: Writing and pushing tweets ===")
 tweet_texts = []
 tweet_push_results = []  # parallel list: True/False per tweet
 if stories and _enabled("TWITTER_ENABLED"):
-    tweet_texts = write_tweets(stories, oc, owned_source_labels=owned_source_labels)
+    # TWEET_MODEL=sonnet uses Claude Sonnet; default is GPT-4o
+    _ac_tweets = (
+        _anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+        if os.environ.get("TWEET_MODEL", "").strip().lower() == "sonnet" and os.environ.get("ANTHROPIC_API_KEY")
+        else None
+    )
+    tweet_texts = write_tweets(stories, oc, _ac_tweets)
     log.info(f"Tweets written: {len(tweet_texts)}")
     if os.environ.get("BUFFER_ACCESS_TOKEN") and os.environ.get("BUFFER_CHANNEL_ID"):
         pushed = 0

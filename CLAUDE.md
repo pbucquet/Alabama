@@ -36,7 +36,7 @@ and sends a daily HTML briefing email via SMTP.
 
 ## Environment variables
 Required (Alabama exits if missing):
-- `OPENAI_API_KEY` — GPT-4o for extraction, tweets, LinkedIn fallback
+- `OPENAI_API_KEY` — GPT-4o for extraction and tweets (defaults; `EXTRACTION_MODEL` / `TWEET_MODEL=sonnet` use Claude), LinkedIn fallback
 - `SENDER_EMAIL`, `SENDER_APP_PASSWORD`, `SENDER_SMTP_SERVER`, `SENDER_SMTP_PORT`
 - `SENDER_DISPLAY_NAME` — optional sender name shown in the inbox
 - `RECIPIENT_EMAIL`
@@ -82,3 +82,8 @@ Config parsing lives in `config.py` — import from there, never hardcode catego
 ## Other EC2 agents — do not touch
 - `/home/ubuntu/Justine/` — separate Alabama deployment for a different user (Justine), own venv, own .env, own context. Leave it alone.
 - `/home/ubuntu/newsletter-crew/` — decommissioned (no cron, no venv). Exists as reference only.
+
+## Testing safely
+Never run `run_crew.py` as a test, even from a copy without Buffer credentials: importing
+CrewAI loads the `.env` found above the venv, which puts the real credentials back, and the
+run then queues real posts (happened 2026-12-18). Use the tests in `tests/`, or call single functions.

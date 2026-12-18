@@ -44,6 +44,7 @@ from datetime import datetime, timezone
 from alabama_core.write_post import write_linkedin_post as _core_write_linkedin_post
 
 from shared.tools.buffer_tool import push_to_buffer as _push_to_buffer_shared
+from tweet_writer import fit_tweet
 
 log = logging.getLogger(__name__)
 
@@ -291,9 +292,7 @@ def generate_and_push_linkedin_posts(stories: list[dict], owned_source_labels: s
     if not twitter_enabled:
         log.info("TWITTER_ENABLED=false — skipping LinkedIn companion tweet push.")
     elif tweet and twitter_channel_id:
-        if len(tweet) > 140:
-            log.warning(f"Tweet too long ({len(tweet)} chars) — truncating.")
-            tweet = tweet[:137] + "…"
+        tweet = fit_tweet(tweet)
         tweet_pushed = _buffer_push(tweet, twitter_channel_id, label="tweet")
     elif tweet and not twitter_channel_id:
         log.info("Tweet written but TWITTER_CHANNEL_ID not set — skipping tweet push.")
