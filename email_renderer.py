@@ -105,25 +105,12 @@ def render_briefing_email(
     p('<h3 style="font-family:sans-serif">Instagram</h3>')
     if instagram and instagram.get("image_url"):
         pushed = instagram.get("instagram_pushed", False)
-        enabled = instagram.get("instagram_enabled", False)
-        if pushed:
-            ig_status = "✓ queued in Buffer"
-        elif enabled:
-            ig_status = "✗ push failed"
-        else:
-            ig_status = "(push disabled — INSTAGRAM_ENABLED not set)"
+        ig_status = "Saved as a draft in Buffer, waiting for approval" if pushed else "✗ Buffer draft failed"
         image_url = _e(instagram.get("image_url", ""))
         caption = _e(instagram.get("caption", ""))
-        content_type = _e(instagram.get("content_type", ""))
-        direction = _e(instagram.get("direction", ""))
-        dalle_prompt = _e(instagram.get("dalle_prompt", ""))
         p(f'<p style="font-family:sans-serif"><strong>{ig_status}</strong></p>')
         p(f'<p><img src="{image_url}" style="max-width:400px;border-radius:8px"></p>')
         p(f'<pre style="white-space:pre-wrap;font-size:13px;font-family:sans-serif">{caption}</pre>')
-        if content_type or direction:
-            p(f'<p style="color:#888;font-size:11px">Format: {content_type} — {direction}</p>')
-        if dalle_prompt:
-            p(f'<p style="color:#888;font-size:11px">DALL-E prompt: {dalle_prompt}</p>')
     else:
         p('<p style="font-family:sans-serif">No Instagram post generated today.</p>')
     p("<hr>")
