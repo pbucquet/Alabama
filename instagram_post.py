@@ -1,37 +1,32 @@
 """
 instagram_post.py — Instagram image + caption generator for Alabama.
 
-Pipeline:
-  1. Load visual identity (context/image_style.md) + content-type logic
-     (context/content_types.md)
-  2. Ask GPT-4o to (a) pick the Instagram content type + artistic direction,
-     then (b) write an image generation prompt applying both
-  3. Call gpt-image-1 to generate the image (1024×1024, base64)
-  4. Upload the image to Cloudinary (permanent public URL)
-  5. Write an Instagram caption (Claude Sonnet or GPT-4o fallback)
-  6. Push to Buffer (only if INSTAGRAM_ENABLED=true and INSTAGRAM_CHANNEL_ID is set)
+Pipeline (Claude only, no OpenAI):
+  1. Pick the best story not used on Instagram in the last 30 days
+  2. Claude draws one simple symbolic illustration (claude_image.py)
+  3. Upload the image to Cloudinary (permanent public URL)
+  4. Claude writes the caption
+  5. Save image + caption in Buffer as a DRAFT. Nothing is ever scheduled: a person
+     approves each post in Buffer.
+
+Skipped entirely unless INSTAGRAM_ENABLED=true, because each image costs money.
 
 ENV VARS required:
-  OPENAI_API_KEY          — DALL-E 3 + GPT-4o
-  CLOUDINARY_CLOUD_NAME   — Cloudinary upload target
-  CLOUDINARY_API_KEY      — Cloudinary auth
-  CLOUDINARY_API_SECRET   — Cloudinary auth
+  ANTHROPIC_API_KEY       — illustration and caption
+  BUFFER_ACCESS_TOKEN     — Buffer
+  INSTAGRAM_CHANNEL_ID    — Buffer channel ID for Instagram
+  CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET — image hosting
 
 ENV VARS optional:
-  ANTHROPIC_API_KEY       — Claude Sonnet for caption (falls back to GPT-4o)
-  INSTAGRAM_CHANNEL_ID    — Buffer channel ID for Instagram
-  INSTAGRAM_ENABLED       — set to "true" to push to Buffer (default: false)
   CONTEXT_DIR             — override for context/ directory
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import logging
 import os
-import re
 import time
 from datetime import datetime, timezone
 
@@ -42,7 +37,9 @@ log = logging.getLogger(__name__)
 
 # ─── Shared Buffer push ───────────────────────────────────────────────────────
 from shared import models as shared_models
-from shared.tools.buffer_tool import push_to_buffer as _push_to_buffer_shared
+from shared.tools.buffer_tool import _graphql as _buffer_graphql
+
+from claude_image import draw
 
 
 # ─── Context loader ───────────────────────────────────────────────────────────
@@ -53,17 +50,6 @@ def _load_image_style() -> str:
     path = os.path.join(context_dir, "image_style.md")
     if not os.path.isfile(path):
         log.warning("context/image_style.md not found — using minimal style defaults.")
-        return ""
-    with open(path, "r", encoding="utf-8") as f:
-        return f.read()
-
-
-def _load_content_types() -> str:
-    default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "context")
-    context_dir = os.environ.get("CONTEXT_DIR", default_dir)
-    path = os.path.join(context_dir, "content_types.md")
-    if not os.path.isfile(path):
-        log.warning("context/content_types.md not found — skipping content-type guidance.")
         return ""
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
@@ -96,119 +82,6 @@ def _load_author_context() -> str:
     return "\n\n---\n\n".join(chunks)
 
 
-# ─── DALL-E prompt generator ──────────────────────────────────────────────────
-
-def _select_content_brief(story: dict, content_types: str, oc) -> dict:
-    """Step 1 — pick the Instagram content type, artistic direction and brief.
-
-    Uses content_types.md to decide *what kind of image* to produce for this
-    story on Instagram. Returns a dict with keys: content_type, direction,
-    text_level, human_figures, visual_idea. Falls back to a sensible default
-    if content_types.md is absent or the model returns malformed output.
-    """
-    if not content_types:
-        return {
-            "content_type": "Instagram short reflection post",
-            "direction": "Direction 1 — Cabinet d'étude",
-            "text_level": "none",
-            "human_figures": "no",
-            "visual_idea": "",
-        }
-
-    prompt = (
-        f"CONTENT-TYPE DECISION GUIDE:\n{content_types}\n\n"
-        f"You are choosing how to illustrate a daily NEWS story on INSTAGRAM only.\n"
-        f"Using the guide above, decide the best approach for this story.\n\n"
-        f"STORY:\n"
-        f"Category : {story.get('category', '')}\n"
-        f"Subject  : {story.get('subject', '')}\n"
-        f"Summary  : {story.get('summary', '')}\n\n"
-        f"Return ONLY a JSON object with these keys:\n"
-        f'  "content_type"  : the chosen Instagram content type from the guide\n'
-        f'  "direction"     : the chosen artistic direction (1, 2, 3 or 4) with its name\n'
-        f'  "text_level"    : "none", "low", "medium" or "high"\n'
-        f'  "human_figures" : "yes", "no" or "subtle"\n'
-        f'  "visual_idea"   : one sentence describing the symbolic visual concept\n'
-    )
-    try:
-        resp = oc.chat.completions.create(
-            model=shared_models.model("openai"),
-            max_tokens=300,
-            response_format={"type": "json_object"},
-            messages=[{"role": "user", "content": prompt}],
-        )
-        brief = json.loads(resp.choices[0].message.content)
-        log.info(
-            f"Instagram brief: {brief.get('content_type')} / {brief.get('direction')} / "
-            f"text={brief.get('text_level')} / figures={brief.get('human_figures')}"
-        )
-        return brief
-    except Exception as e:
-        log.warning(f"Content-type selection failed ({e}) — using default brief.")
-        return {
-            "content_type": "Instagram short reflection post",
-            "direction": "Direction 1 — Cabinet d'étude",
-            "text_level": "none",
-            "human_figures": "no",
-            "visual_idea": "",
-        }
-
-
-def _generate_dalle_prompt(story: dict, image_style: str, brief: dict, oc) -> str:
-    """Step 2 — write a DALL-E 3 prompt applying the visual identity + brief."""
-    style_block = f"VISUAL IDENTITY GUIDELINES:\n{image_style}\n\n" if image_style else ""
-    brief_block = (
-        f"CONTENT BRIEF FOR THIS IMAGE (decided from the content-type guide):\n"
-        f"- Content type   : {brief.get('content_type', '')}\n"
-        f"- Artistic dir.  : {brief.get('direction', '')}\n"
-        f"- Text in image  : {brief.get('text_level', 'none')}\n"
-        f"- Human figures  : {brief.get('human_figures', 'no')}\n"
-        f"- Visual idea    : {brief.get('visual_idea', '')}\n\n"
-    )
-    prompt = (
-        f"{style_block}"
-        f"{brief_block}"
-        f"Write a DALL-E 3 image generation prompt for an Instagram post about the following story.\n\n"
-        f"RULES:\n"
-        f"- The image must be symbolic and evocative, NOT a literal illustration of the news.\n"
-        f"- Apply the chosen artistic direction and visual identity above precisely.\n"
-        f"- Honour the content brief: composition, emotional intensity and whether human figures appear.\n"
-        f"- Write the prompt in English (DALL-E works best in English).\n"
-        f"- The prompt must be a single paragraph of 40–80 words.\n"
-        f"- Do NOT include any text or words inside the image.\n"
-        f"- Do NOT mention brand names, logos, or real people by name.\n"
-        f"- Return ONLY the prompt text, nothing else.\n\n"
-        f"STORY:\n"
-        f"Category : {story.get('category', '')}\n"
-        f"Subject  : {story.get('subject', '')}\n"
-        f"Summary  : {story.get('summary', '')}\n"
-    )
-    resp = oc.chat.completions.create(
-        model=shared_models.model("openai"),
-        max_tokens=200,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    dalle_prompt = resp.choices[0].message.content.strip()
-    log.info(f"DALL-E prompt generated ({len(dalle_prompt)} chars): {dalle_prompt[:120]}…")
-    return dalle_prompt
-
-
-# ─── Image generation (gpt-image-1) ──────────────────────────────────────────
-
-def _generate_image(dalle_prompt: str, oc) -> bytes:
-    """Generate image with gpt-image-1 and return raw PNG bytes."""
-    response = oc.images.generate(
-        model=shared_models.model("image"),
-        prompt=dalle_prompt,
-        size="1024x1024",
-        quality="medium",
-        n=1,
-    )
-    image_bytes = base64.b64decode(response.data[0].b64_json)
-    log.info(f"gpt-image-1 image generated ({len(image_bytes)} bytes)")
-    return image_bytes
-
-
 # ─── Cloudinary upload ────────────────────────────────────────────────────────
 
 def _upload_to_cloudinary(image_bytes: bytes) -> str:
@@ -230,7 +103,7 @@ def _upload_to_cloudinary(image_bytes: bytes) -> str:
             "signature": signature,
             "folder": folder,
         },
-        files={"file": ("image.png", image_bytes, "image/png")},
+        files={"file": ("image.jpg", image_bytes, "image/jpeg")},
         timeout=60,
     )
     resp.raise_for_status()
@@ -246,7 +119,7 @@ def _write_caption(
     author_context: str,
     text_guidelines: str,
     is_owned: bool,
-    oc,
+    client,
 ) -> str:
     """Write an Instagram caption following instagram_text_guidelines.md."""
     guidelines_block = (
@@ -282,41 +155,53 @@ def _write_caption(
         f"Source  : {story.get('source', '')}\n"
     )
 
-    anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if anthropic_key:
-        from anthropic import Anthropic
-        client = Anthropic(api_key=anthropic_key)
-        response = client.messages.create(
-            model=shared_models.model("standard"),
-            max_tokens=400 + 4000,  # room for thinking (Claude 5.5 thinks by default)
-            timeout=120.0,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        caption = shared_models.response_text(response).strip()
-        log.info(f"Instagram caption written via {shared_models.model('standard')}")
-    else:
-        resp = oc.chat.completions.create(
-            model=shared_models.model("openai"),
-            max_tokens=400,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        caption = resp.choices[0].message.content.strip()
-        log.info("Instagram caption written via GPT-4o")
-
-    return caption
-
-
-# ─── Buffer push ──────────────────────────────────────────────────────────────
-
-def _push_to_buffer(caption: str, image_url: str, channel_id: str) -> bool:
-    token      = os.environ.get("BUFFER_ACCESS_TOKEN", "")
-    draft_path = os.path.join(os.path.dirname(__file__), "instagram_drafts.txt")
-    return _push_to_buffer_shared(
-        caption, channel_id, token,
-        label="Instagram",
-        draft_path=draft_path,
-        image_url=image_url,
+    response = client.messages.create(
+        model=shared_models.model("standard"),
+        max_tokens=400 + 4000,  # room for thinking (Claude 5.5 thinks by default)
+        timeout=120.0,
+        messages=[{"role": "user", "content": prompt}],
     )
+    return shared_models.response_text(response).strip()
+
+
+# ─── Buffer draft ─────────────────────────────────────────────────────────────
+
+# Buffer removes image.url on 2027-04-14. From then on, upload the file to
+# https://uploads.buffer.com/uploads and pass image.id (the key needs assets:write).
+_DRAFT_MUTATION = """
+mutation CreatePost {
+  createPost(input: {
+    text: %s,
+    channelId: %s,
+    metadata: { instagram: { type: post, shouldShareToFeed: true } },
+    schedulingType: automatic,
+    mode: addToQueue,
+    saveToDraft: true,
+    assets: [{ image: { url: %s } }]
+  }) {
+    ... on PostActionSuccess { post { id status } }
+    ... on MutationError { message }
+  }
+}
+"""
+
+
+def _save_buffer_draft(caption: str, image_url: str, channel_id: str) -> bool:
+    """Save the post in Buffer as a draft. Returns False on failure; never raises."""
+    mutation = _DRAFT_MUTATION % tuple(json.dumps(v) for v in (caption, channel_id, image_url))
+    result = _buffer_graphql(mutation, os.environ.get("BUFFER_ACCESS_TOKEN", ""))
+    created = (result.get("data") or {}).get("createPost") or {}
+    post = created.get("post") or {}
+    if post.get("id"):
+        log.info(f"Buffer Instagram post created — ID: {post['id']} — status: {post.get('status')}")
+        if post.get("status") != "draft":
+            log.error("Buffer did not save the Instagram post as a draft. Check the queue.")
+        return True
+    log.error(f"Buffer Instagram draft failed: {created.get('message') or result}")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "instagram_drafts.txt")
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"\n{'=' * 60}\n{datetime.now(timezone.utc).isoformat()} {image_url}\n{caption}\n")
+    return False
 
 
 # ─── Deduplication ───────────────────────────────────────────────────────────
@@ -350,8 +235,8 @@ def _select_story(stories: list[dict]) -> dict:
     posted = _load_posted_urls()
     ranked = sorted(stories, key=lambda s: int(s.get("grade", 0)), reverse=True)
     for s in ranked:
-        url = s.get("url", "")
-        if url not in posted:
+        # Stories carry their link in "source"; a story without one cannot be tracked.
+        if s.get("source", "") not in posted:
             log.info(f"Instagram story selected: grade={s.get('grade')} | {s.get('subject','')[:70]}")
             return s
     # all stories already posted — fall back to top story and log a warning
@@ -361,89 +246,59 @@ def _select_story(stories: list[dict]) -> dict:
 
 # ─── Main entry point ─────────────────────────────────────────────────────────
 
+_REQUIRED = (
+    "ANTHROPIC_API_KEY", "BUFFER_ACCESS_TOKEN", "INSTAGRAM_CHANNEL_ID",
+    "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET",
+)
+
+
 def generate_and_push_instagram(
     stories: list[dict],
     owned_source_labels: set | None = None,
 ) -> dict | None:
     """
-    Full pipeline: select story → generate image → upload → write caption → push.
+    Select a story, draw it, upload it, write the caption, save a Buffer draft.
 
-    Uses the same top story as the LinkedIn post (highest grade).
-    Returns a result dict or None if skipped.
-
-    Result dict keys:
-      story, content_type, direction, dalle_prompt, image_url, caption,
-      instagram_pushed, instagram_enabled
+    Returns None if skipped or failed, else a dict with keys:
+      story, image_url, caption, instagram_pushed, instagram_enabled
     """
+    if os.environ.get("INSTAGRAM_ENABLED", "false").strip().lower() != "true":
+        log.info("Instagram: INSTAGRAM_ENABLED is not true — skipping.")
+        return None
     if not stories:
         log.info("Instagram: no stories — skipping.")
         return None
-
-    required = ["OPENAI_API_KEY", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]
-    missing = [k for k in required if not os.environ.get(k)]
+    missing = [k for k in _REQUIRED if not os.environ.get(k)]
     if missing:
         log.warning(f"Instagram: missing env vars {missing} — skipping.")
         return None
 
-    import openai
-    oc = openai.OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+    from anthropic import Anthropic
+    client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
-    # Pick the highest-graded story not already posted to Instagram
     story = _select_story(stories)
-
-    is_owned = (
+    is_owned = bool(
         story.get("is_owned_source")
         or (owned_source_labels and story.get("from_newsletter", "") in owned_source_labels)
     )
 
-    image_style      = _load_image_style()
-    content_types    = _load_content_types()
-    text_guidelines  = _load_text_guidelines()
-    author_context   = _load_author_context()
-
     try:
-        # 1. Decide content type + artistic direction (content_types.md)
-        brief = _select_content_brief(story, content_types, oc)
-
-        # 2. Generate DALL-E prompt (image_style.md + brief)
-        dalle_prompt = _generate_dalle_prompt(story, image_style, brief, oc)
-
-        # 3. Generate image
-        temp_url = _generate_image(dalle_prompt, oc)
-
-        # 4. Upload to Cloudinary
-        permanent_url = _upload_to_cloudinary(temp_url)
-
-        # 5. Write caption
-        caption = _write_caption(story, author_context, text_guidelines, is_owned, oc)
+        # Caption first: it is cheap, so a failure there does not waste an image.
+        caption = _write_caption(story, _load_author_context(), _load_text_guidelines(), is_owned, client)
         log.info(f"Instagram caption ({len(caption)} chars):\n{caption[:200]}…")
-
-        # Mark this story URL as used so it won't be picked again for 30 days
-        _save_posted_url(story.get("url", ""))
-
+        image_url = _upload_to_cloudinary(draw(story, _load_image_style(), client))
     except Exception as e:
         log.error(f"Instagram generation failed: {e}", exc_info=True)
         return None
 
-    # 6. Push to Buffer (only if enabled)
-    instagram_enabled = os.environ.get("INSTAGRAM_ENABLED", "false").lower() == "true"
-    channel_id = os.environ.get("INSTAGRAM_CHANNEL_ID", "")
-    instagram_pushed = False
-
-    if instagram_enabled and channel_id:
-        instagram_pushed = _push_to_buffer(caption, permanent_url, channel_id)
-    elif instagram_enabled and not channel_id:
-        log.warning("INSTAGRAM_ENABLED=true but INSTAGRAM_CHANNEL_ID not set — skipping push.")
-    else:
-        log.info("Instagram content generated but INSTAGRAM_ENABLED is not true — skipping push.")
+    saved = _save_buffer_draft(caption, image_url, os.environ["INSTAGRAM_CHANNEL_ID"])
+    if saved and story.get("source"):
+        _save_posted_url(story["source"])
 
     return {
-        "story":               story,
-        "content_type":        brief.get("content_type", ""),
-        "direction":           brief.get("direction", ""),
-        "dalle_prompt":        dalle_prompt,
-        "image_url":           permanent_url,
-        "caption":             caption,
-        "instagram_pushed":    instagram_pushed,
-        "instagram_enabled":   instagram_enabled,
+        "story":             story,
+        "image_url":         image_url,
+        "caption":           caption,
+        "instagram_pushed":  saved,
+        "instagram_enabled": True,
     }

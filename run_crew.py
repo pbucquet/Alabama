@@ -429,7 +429,7 @@ try:
     from instagram_post import generate_and_push_instagram
     instagram_result = generate_and_push_instagram(stories, owned_source_labels=owned_source_labels)
     if instagram_result:
-        status = "✓ pushed" if instagram_result["instagram_pushed"] else "(not pushed)"
+        status = "✓ Buffer draft" if instagram_result["instagram_pushed"] else "(not saved)"
         log.info(
             f"Instagram [{status}] image={instagram_result['image_url'][:60]}… | "
             f"caption={instagram_result['caption'][:60]}…"
