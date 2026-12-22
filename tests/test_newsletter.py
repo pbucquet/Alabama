@@ -84,6 +84,18 @@ def test_claude_failure_falls_back_to_the_stories():
     assert nl.build_issue([], [], None) is None
 
 
+def test_no_linkedin_post_promotes_the_top_story():
+    issue = nl.build_issue(STORIES, [], None)
+    assert issue["lead"]["label"] == "Top story" and issue["lead"]["title"] == "Opus 5.6 launch"   # grade 9
+    items = [it["title"] for s in issue["sections"] for it in s["items"]]
+    assert "Opus 5.6 launch" not in items and len(items) == 4 and issue["count"] == 5
+    _, body = nl.render_newsletter(issue, datetime(2026, 12, 21))
+    assert "Top story" in body and "Story of the day" not in body
+    one = nl.build_issue(STORIES[1:2], [], None)                                # a single story still renders
+    assert one["lead"]["title"] == "Opus 5.6 launch" and one["sections"] == []
+    nl.render_newsletter(one, datetime(2026, 12, 21))
+
+
 def test_render_has_no_codes_or_grades_and_escapes():
     os.environ["NEWSLETTER_CATEGORY_NAMES"] = "4:Consulting & AI Transformation"
     issue = nl.build_issue(STORIES, LINKEDIN, None)

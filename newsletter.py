@@ -191,6 +191,15 @@ def build_issue(stories: list, linkedin_results: list, client=None, language: st
                           "links": [s["source"]] if _has_link(s.get("source")) else [],
                           "category": str(s.get("category", "?"))[:1], "grade": int(s.get("grade", 0))})
 
+    count = (len(lead["stories"]) if lead else 0) + len(items)
+
+    # No LinkedIn post today: the highest-graded item opens the issue as "Top story".
+    if not lead and items:
+        top = max(items, key=lambda it: it["grade"])
+        items.remove(top)
+        lead = {"label": "Top story", "title": top["title"], "paragraphs": [top["summary"]],
+                "links": top["links"], "stories": []}
+
     names = category_names()
     order = list(names)
     sections = []
@@ -200,14 +209,14 @@ def build_issue(stories: list, linkedin_results: list, client=None, language: st
             sections.append({"name": names.get(key, "More news"), "items": group})
 
     two_min = [t for t in edited.get("two_min", []) if (t.get("rest") or "").strip()][:5]
-    subject = (edited.get("subject") or "").strip() or (lead["title"] if lead else items[0]["title"])
+    subject = (edited.get("subject") or "").strip() or lead["title"]
     return {
         "lead": lead,
         "two_min": two_min,
         "sections": sections,
         "subject": subject[:90],
         "preheader": (edited.get("preheader") or "").strip(),
-        "count": (len(lead["stories"]) if lead else 0) + len(items),
+        "count": count,
     }
 
 
@@ -259,7 +268,7 @@ def render_newsletter(issue: dict, date: datetime, total_read: int = 0) -> tuple
 
     lead = issue.get("lead")
     if lead:
-        w(f'<tr><td class="pad" style="padding:34px 44px 18px">{_label("Story of the day")}')
+        w(f'<tr><td class="pad" style="padding:34px 44px 18px">{_label(lead.get("label", "Story of the day"))}')
         w(f'<h1 style="font-family:{HEAD};font-size:25px;line-height:1.3;font-weight:600;letter-spacing:-0.3px;'
           f'color:{INK};margin:0 0 18px">{_e(lead["title"])}</h1>')
         for p in lead["paragraphs"]:
