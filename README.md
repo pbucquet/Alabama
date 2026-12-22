@@ -13,6 +13,7 @@ Alabama reads your newsletter subscriptions and web sources every morning, extra
 4. **Tweets** — GPT-4o (or Claude, see `TWEET_MODEL`) writes 2 tweets for the top 2 stories, pushed to Buffer (skipped if `TWITTER_ENABLED=false` or `BUFFER_CHANNEL_ID` is not set)
 5. **LinkedIn** — Claude Sonnet writes one post + a short headline from the best grade-9/10 stories, in your voice, pushed to Buffer (skipped if `LINKEDIN_ENABLED=false` or `LINKEDIN_CHANNEL_ID` is not set); optionally POSTed to an external website via `LINKEDIN_WEBHOOK_URL`
 6. **Instagram** — Claude draws one simple symbolic illustration and writes a caption, saved in Buffer as a draft for approval (only if `INSTAGRAM_ENABLED=true`)
+7. **Public newsletter** — "The Daily Fix": the LinkedIn post as Story of the day, a 2-minute summary, then one section per category, with duplicate stories merged by Claude; sent to a Brevo list (only if `NEWSLETTER_MODE` is `test` or `live`)
 7. **Email** — a deterministic renderer composes and sends the HTML briefing email via SMTP (skipped if `EMAIL_ENABLED=false`)
 
 ## Setup
