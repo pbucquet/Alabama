@@ -109,7 +109,12 @@ def test_modes(monkeypatch=None):
     status = nl.run_newsletter(STORIES, LINKEDIN, datetime(2026, 12, 22), 46, None)
     assert status.startswith("test sent to me@example.com"), status
     assert [c[1] for c in calls] == ["/emailCampaigns", "/emailCampaigns/7/sendTest"]   # never sendNow
-    assert calls[0][2]["recipients"] == {"listIds": [46]}
+    assert "recipients" not in calls[0][2]                                                # a test can't reach the list
+
+    calls.clear()
+    os.environ["NEWSLETTER_MODE"] = "live"
+    assert nl.run_newsletter(STORIES, LINKEDIN, datetime(2026, 12, 22), 46, None).startswith("sent to list 46")
+    assert calls[0][2]["recipients"] == {"listIds": [46]} and calls[1][1] == "/emailCampaigns/7/sendNow"
 
     def boom(*a, **k):
         raise RuntimeError("Brevo down")

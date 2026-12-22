@@ -326,14 +326,18 @@ def send_newsletter(subject: str, body_html: str, date: datetime) -> str:
     if mode == "test" and not test_to:
         raise RuntimeError("NEWSLETTER_MODE=test needs NEWSLETTER_TEST_EMAIL")
 
-    campaign = _brevo("POST", "/emailCampaigns", {
+    body = {
         "name": f"{_name()} {date:%Y-%m-%d}" + (" (test)" if mode == "test" else ""),
         "subject": subject,
         "sender": {"name": os.environ.get("NEWSLETTER_SENDER_NAME") or os.environ.get("SENDER_DISPLAY_NAME") or _name(),
                    "email": os.environ.get("NEWSLETTER_SENDER_EMAIL") or os.environ["SENDER_EMAIL"]},
         "htmlContent": body_html,
-        "recipients": {"listIds": [int(os.environ["NEWSLETTER_LIST_ID"])]},
-    })
+    }
+    if mode == "live":
+        # A test campaign gets no recipients: it can never reach the list, and Brevo
+        # refuses a campaign whose list it considers empty.
+        body["recipients"] = {"listIds": [int(os.environ["NEWSLETTER_LIST_ID"])]}
+    campaign = _brevo("POST", "/emailCampaigns", body)
     cid = campaign["id"]
     if mode == "test":
         _brevo("POST", f"/emailCampaigns/{cid}/sendTest", {"emailTo": test_to})
