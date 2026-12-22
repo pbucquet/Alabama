@@ -440,6 +440,23 @@ except Exception as e:
     log.error(f"Instagram step failed: {e}", exc_info=True)
     notify_sophie(f"Instagram step crashed: {str(e)[:120]}")
 
+# ─── Step 4d: Public newsletter (The Daily Fix) via Brevo ────────────────────
+# Off unless NEWSLETTER_MODE is test or live. Never stops the audit email below.
+
+log.info("=== Step 4d: Public newsletter ===")
+from newsletter import run_newsletter
+import anthropic as _anthropic_news
+_ac_news = (
+    _anthropic_news.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    if os.environ.get("ANTHROPIC_API_KEY") else None
+)
+newsletter_status = run_newsletter(
+    stories, linkedin_results, datetime.now(et), len(all_extracted_stories), _ac_news
+)
+log.info(f"Newsletter: {newsletter_status}")
+if newsletter_status.startswith("FAILED"):
+    notify_sophie(f"Newsletter {newsletter_status[:120]}")
+
 # ─── Step 5: Render and send email ───────────────────────────────────────────
 
 from email_renderer import render_briefing_email, send_briefing_email
@@ -476,6 +493,7 @@ try:
         tweets=tweets_dict,
         linkedin_posts=linkedin_posts,
         instagram=instagram_result or {},
+        newsletter_status=newsletter_status,
     )
     if _enabled("EMAIL_ENABLED"):
         result = send_briefing_email(subject, body_html)

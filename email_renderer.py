@@ -42,6 +42,7 @@ def render_briefing_email(
     tweets: dict,          # {tweet1, tweet1_pushed, tweet2, tweet2_pushed}
     linkedin_posts: list,  # list of linkedin result dicts
     instagram: dict,       # instagram result dict (may be empty)
+    newsletter_status: str = "off",
 ) -> tuple[str, str]:
     """
     Returns (subject, body_html).
@@ -52,6 +53,8 @@ def render_briefing_email(
     p = parts.append
 
     p(f'<h1 style="font-family:sans-serif">{_e(email_subject_prefix)} — {_e(today_date)} ET</h1>')
+    if newsletter_status and newsletter_status != "off":
+        p(f'<p style="font-family:sans-serif"><strong>Public newsletter:</strong> {_e(newsletter_status)}</p>')
 
     # ── Exec summary ──────────────────────────────────────────────────────────
     p('<h2 style="font-family:sans-serif">Exec Summary</h2><ul style="font-family:sans-serif">')

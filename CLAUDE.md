@@ -18,6 +18,7 @@ and sends a daily HTML briefing email via SMTP.
   - `context/image_style.md` — visual identity (how the image should look)
   - `context/content_types.md` — content-type logic (what kind of image to produce)
 - `instagram_post.py` — Instagram image + caption; uses image_style.md + content_types.md
+- `newsletter.py` — public newsletter ("The Daily Fix") sent to a Brevo list; off unless `NEWSLETTER_MODE` is `test` or `live`. The briefing email stays the owner's audit trail and reports the newsletter's status.
 - `sources.md` — list of web URLs to fetch daily (gitignored, private)
 - `sources.md.example` — committed template for `sources.md`
 - `.env.example` — committed reference for all env vars
