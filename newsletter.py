@@ -249,7 +249,7 @@ def render_newsletter(issue: dict, date: datetime, total_read: int = 0) -> tuple
 <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;background:#FFFFFF;border:1px solid {LINE};border-radius:9px">
 <tr><td class="pad" style="padding:34px 44px 26px;border-bottom:3px solid {ORANGE}">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-    <td valign="middle">{f'<img src="{_e(logo_url)}" width="64" height="29" alt="plzfix.ai" style="display:block;border:0">' if logo_url else f'<span style="font-family:{HEAD};font-size:15px;font-weight:600;color:{ORANGE}">plzfix.ai</span>'}</td>
+    <td valign="middle">{f'<img src="{_e(logo_url)}" width="64" height="22" alt="plzfix.ai" style="display:block;border:0">' if logo_url else f'<span style="font-family:{HEAD};font-size:15px;font-weight:600;color:{ORANGE}">plzfix.ai</span>'}</td>
     <td valign="middle" align="right" style="font-family:{FONT};font-size:13px;color:{GREY}">{_e(date_text)}</td>
   </tr></table>
   <div style="font-family:{HEAD};font-size:30px;font-weight:600;letter-spacing:-0.5px;color:{INK};margin:22px 0 6px">{_e(name)}</div>
