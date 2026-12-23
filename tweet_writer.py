@@ -7,6 +7,7 @@ length, because models miscount characters and invent placeholders for missing l
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 
@@ -18,6 +19,14 @@ TWEET_LIMIT = 140    # as Twitter counts it
 LINK_LENGTH = 23     # Twitter counts every URL as 23 characters
 _SAFETY_MARGIN = 16  # ask for less than the limit so a miscount still fits
 _ATTEMPTS = 5
+# Structured output: the tweet comes back in its own field, so the model's working
+# ("Count: let me check length…") can no longer end up in the tweet (2026-12-23).
+_SCHEMA = {
+    "type": "object",
+    "properties": {"tweet": {"type": "string"}},
+    "required": ["tweet"],
+    "additionalProperties": False,
+}
 
 
 def mark_owned(stories: list[dict], items: list[dict]) -> None:
@@ -29,7 +38,7 @@ def mark_owned(stories: list[dict], items: list[dict]) -> None:
         s["is_owned_source"] = s.get("from_newsletter") in labels or s.get("source") in urls
 
 
-def _prompt(story: dict, max_chars: int) -> str:
+def _prompt(story: dict, max_chars: int, previous: str = "") -> str:
     if story.get("is_owned_source"):
         voice = (
             "- This is the author's OWN content. Write in first person ('I', 'my'). "
@@ -45,6 +54,10 @@ def _prompt(story: dict, max_chars: int) -> str:
         "- Do not include a link or a placeholder for one.\n"
         "- Return only the tweet text.\n\n"
         f"Story summary: {story.get('summary', '')}"
+    ) + (
+        f"\n\nYour previous draft was {len(previous)} characters, too long: \"{previous}\"\n"
+        f"Rewrite it in {max_chars} characters or fewer: keep one fact, drop the rest."
+        if previous else ""
     )
 
 
@@ -55,9 +68,10 @@ def _ask(prompt: str, openai_client, anthropic_client) -> str:
                 model=shared_models.model("standard"),
                 max_tokens=4000,  # room for thinking plus the tweet
                 messages=[{"role": "user", "content": prompt}],
-                extra_body={"output_config": {"effort": "low"}},
+                extra_body={"output_config": {"effort": "low",
+                                              "format": {"type": "json_schema", "schema": _SCHEMA}}},
             )
-            return shared_models.response_text(resp)
+            return _tweet_field(shared_models.response_text(resp))
         except Exception as e:
             log.warning(f"Claude tweet failed ({e}) — using GPT-4o")
     resp = openai_client.chat.completions.create(
@@ -66,6 +80,14 @@ def _ask(prompt: str, openai_client, anthropic_client) -> str:
         messages=[{"role": "user", "content": prompt}],
     )
     return resp.choices[0].message.content
+
+
+def _tweet_field(answer: str) -> str:
+    """The `tweet` field of a structured answer; the answer itself if it is not JSON."""
+    try:
+        return str(json.loads(answer)["tweet"])
+    except (ValueError, KeyError, TypeError):
+        return answer
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -89,12 +111,12 @@ def write_tweet(story: dict, openai_client, anthropic_client=None) -> str | None
     if not url.startswith("http"):
         url = ""
     limit = TWEET_LIMIT - (LINK_LENGTH + 1 if url else 0)
-    prompt = _prompt(story, limit - _SAFETY_MARGIN)
+    target = limit - _SAFETY_MARGIN
 
     text = ""
     for attempt in range(1, _ATTEMPTS + 1):
         try:
-            answer = _ask(prompt, openai_client, anthropic_client)
+            answer = _ask(_prompt(story, target, text), openai_client, anthropic_client)
         except Exception as e:
             log.error(f"Tweet generation failed (attempt {attempt}): {e}")
             continue
@@ -107,7 +129,9 @@ def write_tweet(story: dict, openai_client, anthropic_client=None) -> str | None
         log.error("Tweet generation produced no output — skipping this story.")
         return None
     if len(text) > limit:
-        text = _shorten(text, limit)
+        # Never cut it: a truncated draft can carry the model's working (2026-12-23).
+        log.warning(f"Tweet still {len(text)} chars after {_ATTEMPTS} attempts — discarded.")
+        return None
     tweet = f"{text} {url}" if url else text
     log.info(f"Tweet written ({len(text) + TWEET_LIMIT - limit} Twitter chars): {tweet}")
     return tweet

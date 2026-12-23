@@ -91,6 +91,9 @@ def test_no_linkedin_post_promotes_the_top_story():
     assert "Opus 5.6 launch" not in items and len(items) == 4 and issue["count"] == 5
     _, body = nl.render_newsletter(issue, datetime(2026, 12, 21))
     assert "Top story" in body and "Story of the day" not in body
+    edited = nl.build_issue(STORIES, [], _Client(json.dumps({                   # Claude's subject is not kept
+        "subject": "Something else", "preheader": "", "two_min": [], "items": []})))
+    assert edited["subject"] == edited["lead"]["title"] == "Opus 5.6 launch"
     one = nl.build_issue(STORIES[1:2], [], None)                                # a single story still renders
     assert one["lead"]["title"] == "Opus 5.6 launch" and one["sections"] == []
     nl.render_newsletter(one, datetime(2026, 12, 21))
