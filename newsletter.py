@@ -117,7 +117,8 @@ Below are today's other stories, each with an id. Do this:
 2. TWO_MIN. The 5 most important takeaways of the day as single lines (fewer if there are fewer items):
    "lead" is the subject in 1–3 words (bolded in the layout), "rest" completes the sentence (at most 18 words).
    Include the lead story's subject as one of them only if it is among the 5 most important.
-3. SUBJECT. An email subject line of at most 60 characters, about the lead story or the biggest news.
+3. SUBJECT. An email subject line of at most 60 characters that sums up the lead story above, and nothing else:
+   it is what readers see first when they open the email. If there is no lead story today, return "".
 4. PREHEADER. One sentence of at most 110 characters naming 2–3 other stories in the issue.
 
 Return JSON only.
@@ -199,6 +200,7 @@ def build_issue(stories: list, linkedin_results: list, client=None, language: st
         items.remove(top)
         lead = {"label": "Top story", "title": top["title"], "paragraphs": [top["summary"]],
                 "links": top["links"], "stories": []}
+        edited["subject"] = top["title"]   # the subject names what opens the issue
 
     names = category_names()
     order = list(names)

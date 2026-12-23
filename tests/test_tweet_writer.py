@@ -34,16 +34,25 @@ def test_no_link_and_placeholder_links():
         assert write_tweet({"source": source}, None, Claude("News.")) == "News."
 
 
-def test_retries_then_shortens_to_the_limit():
+def test_discarded_after_five_long_drafts():
     client = Claude("word " * 40)
-    tweet = write_tweet({"source": URL}, None, client)
-    text = tweet.removesuffix(" " + URL)
+    assert write_tweet({"source": URL}, None, client) is None
     assert len(client.calls) == 5
-    assert len(text) + 24 <= 140 and text.endswith("word…")
 
 
-def test_retry_succeeds():
-    assert write_tweet({"source": URL}, None, Claude("w" * 117, "Short.")) == f"Short. {URL}"
+def test_retry_shows_the_previous_draft_and_its_length():
+    client = Claude("w" * 117, "Short.")
+    assert write_tweet({"source": URL}, None, client) == f"Short. {URL}"
+    first, second = (c["messages"][0]["content"] for c in client.calls)
+    assert "previous draft" not in first
+    assert "previous draft was 117 characters" in second and "100 characters or fewer" in second
+
+
+def test_structured_answer_keeps_only_the_tweet():
+    client = Claude('{"tweet": "METR found agents could evade monitoring."}')
+    assert write_tweet({"source": URL}, None, client) == f"METR found agents could evade monitoring. {URL}"
+    fmt = client.calls[0]["extra_body"]["output_config"]["format"]
+    assert fmt["type"] == "json_schema" and fmt["schema"]["required"] == ["tweet"]
 
 
 def test_falls_back_to_gpt():
