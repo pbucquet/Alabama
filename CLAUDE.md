@@ -18,7 +18,7 @@ and sends a daily HTML briefing email via SMTP.
   - `context/image_style.md` — visual identity (how the image should look)
   - `context/content_types.md` — content-type logic (what kind of image to produce)
 - `instagram_post.py` — Instagram image + caption; uses image_style.md + content_types.md
-- `linkedin_dropbox.py` — saves the day's LinkedIn post (or `status: no story`) to Dropbox `/LinkedIn/YYYY-MM-DD.md`; off unless `LINKEDIN_DROPBOX_ENABLED=true` (patrick only). Never blocks the run.
+- `linkedin_dropbox.py` — saves the day's LinkedIn post (or `status: no story`) to Dropbox `/LinkedIn/YYYY-MM-DD.md`, then moves day files whose name date is more than 7 days old to Dropbox's deleted files (restorable; only `YYYY-MM-DD.md` directly in `/LinkedIn`). Off unless `LINKEDIN_DROPBOX_ENABLED=true` (patrick only). Never blocks the run.
 - `newsletter.py` — public newsletter ("The Daily Fix") sent to a Brevo list; off unless `NEWSLETTER_MODE` is `test` or `live`. The briefing email stays the owner's audit trail and reports the newsletter's status.
 - `sources.md` — list of web URLs to fetch daily (gitignored, private)
 - `sources.md.example` — committed template for `sources.md`
