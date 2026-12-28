@@ -53,6 +53,44 @@ def test_save_paths_modes_and_failures():
     os.environ.pop("LINKEDIN_DROPBOX_ENABLED")
 
 
+def _e(name, tag="file", folder="/LinkedIn"):
+    return {".tag": tag, "name": name, "path_display": f"{folder}/{name}"}
+
+
+ENTRIES = [
+    _e("2026-12-20.md"), _e("2026-12-21.md"), _e("2026-12-27.md"), _e("2025-01-01.md"),
+    _e("2026-12-01.md", tag="folder"),              # a subfolder with a date name
+    _e("2026-12-01.txt"), _e("notes 2026-12-01.md"), _e("2026-12-01.md.bak"), _e("2026-13-40.md"),
+    _e("2026-12-01.md", folder="/LinkedIn/archive"),  # not directly in /LinkedIn
+    _e("2026-12-01.md", folder="/Granola"),
+]
+
+
+def test_only_old_day_files_by_name_date():
+    from datetime import date
+    # 28 Dec: 21 Dec is exactly 7 days old (kept); 20 Dec is 8 days old (deleted)
+    assert ld.old_day_files(ENTRIES, date(2026, 12, 28)) == ["/LinkedIn/2025-01-01.md", "/LinkedIn/2026-12-20.md"]
+
+
+def test_cleanup_dry_run_and_failures():
+    os.environ["LINKEDIN_DROPBOX_ENABLED"] = "true"
+    day, calls = datetime(2026, 12, 28, 6), []
+    dry = ld.clean_old_notes(day, dry_run=True, lister=lambda: ENTRIES, deleter=calls.append)
+    assert dry.startswith("dry run, would delete 2") and calls == []
+
+    def flaky(path):
+        if "2025" in path:
+            raise RuntimeError("409")
+        calls.append(path)
+    done = ld.clean_old_notes(day, lister=lambda: ENTRIES, deleter=flaky)
+    assert calls == ["/LinkedIn/2026-12-20.md"] and "FAILED 1: /LinkedIn/2025-01-01.md" in done
+
+    def no_list():
+        raise RuntimeError("401")
+    assert ld.clean_old_notes(day, lister=no_list).startswith("FAILED: listing")
+    os.environ.pop("LINKEDIN_DROPBOX_ENABLED")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

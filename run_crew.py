@@ -439,6 +439,15 @@ if not linkedin_step_crashed:
     if linkedin_dropbox_status.startswith("FAILED"):
         notify_sophie(f"LinkedIn post not saved to Dropbox — {linkedin_dropbox_status[:120]}")
 
+    # Clean-up: day files more than 7 days old (date in the name), restorable delete.
+    try:
+        from linkedin_dropbox import clean_old_notes
+        cleanup_status = clean_old_notes(datetime.now(et))
+    except Exception as e:
+        cleanup_status = f"FAILED: {e}"
+    if cleanup_status != "off":
+        log.info(f"LinkedIn Dropbox clean-up: {cleanup_status}")
+
 # ─── Step 4c: Generate Instagram image + caption ─────────────────────────────
 
 log.info("=== Step 4c: Generating Instagram image and caption ===")
