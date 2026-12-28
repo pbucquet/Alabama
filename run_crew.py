@@ -405,6 +405,7 @@ else:
 
 log.info("=== Step 4b: Generating LinkedIn post(s) from top stories ===")
 linkedin_results = []
+linkedin_step_crashed = False
 try:
     from linkedin_post import generate_and_push_linkedin_posts
     linkedin_results = generate_and_push_linkedin_posts(stories, owned_source_labels=owned_source_labels)
@@ -419,7 +420,24 @@ try:
             notify_sophie("Buffer push failed (LinkedIn). Post saved to linkedin_drafts.txt.")
 except Exception as e:
     log.error(f"LinkedIn post step failed: {e}", exc_info=True)
+    linkedin_step_crashed = True
     notify_sophie(f"LinkedIn post step crashed: {str(e)[:120]}")
+
+# ─── Step 4b2: Save the LinkedIn post to Dropbox ─────────────────────────────
+# Off unless LINKEDIN_DROPBOX_ENABLED is true. Never stops the steps below.
+# Skipped if the LinkedIn step crashed, so a crash is not recorded as "no story".
+
+if not linkedin_step_crashed:
+    try:
+        from linkedin_dropbox import save_linkedin_note
+        linkedin_dropbox_status = save_linkedin_note(linkedin_results, datetime.now(et))
+    except Exception as e:
+        linkedin_dropbox_status = f"FAILED: {e}"
+        log.error(f"LinkedIn Dropbox step crashed: {e}", exc_info=True)
+    if linkedin_dropbox_status != "off":
+        log.info(f"LinkedIn Dropbox: {linkedin_dropbox_status}")
+    if linkedin_dropbox_status.startswith("FAILED"):
+        notify_sophie(f"LinkedIn post not saved to Dropbox — {linkedin_dropbox_status[:120]}")
 
 # ─── Step 4c: Generate Instagram image + caption ─────────────────────────────
 
